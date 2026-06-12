@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Financiera Control - Clientes & Asistencia</title>
+    <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+    <script src="https://unpkg.com/html5-qrcode" type="text/javascript"></script>
+</head>
+<body class="bg-gray-100 font-sans text-gray-800">
+
+    <nav class="bg-blue-900 text-white p-4 shadow-md flex justify-between items-center">
+        <h1 class="text-xl font-bold">Financiera Core v1.0</h1>
+        <button onclick="exportarBackup()" class="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded text-sm font-semibold transition">
+            📦 Exportar Backup (.js)
+        </button>
+    </nav>
+
+    <div class="container mx-auto p-4 grid grid-cols-1 lg:grid-cols-2 gap-6">
+        
+        <section class="bg-white p-6 rounded-lg shadow-md">
+            <div class="flex justify-between items-center mb-4">
+                <h2 class="text-lg font-bold text-blue-900">Gestión de Clientes y Productos</h2>
+                <button onclick="modalCliente()" class="bg-blue-600 hover:bg-blue-700 text-white px-3 py-1.5 rounded text-sm font-semibold">
+                    + Nuevo Cliente
+                </button>
+            </div>
+            
+            <div class="overflow-x-auto">
+                <table class="w-full text-left border-collapse">
+                    <thead>
+                        <tr class="bg-gray-200 text-gray-700 text-sm">
+                            <th class="p-2 border">Cliente (ID/DNI)</th>
+                            <th class="p-2 border">Producto Financiero</th>
+                            <th class="p-2 border">Seguidores / Avales</th>
+                            <th class="p-2 border text-center">Acciones</th>
+                        </tr>
+                    </thead>
+                    <tbody id="tablaClientes" class="text-sm">
+                        </tbody>
+                </table>
+            </div>
+        </section>
+
+        <section class="bg-white p-6 rounded-lg shadow-md flex flex-col justify-between">
+            <div>
+                <h2 class="text-lg font-bold text-blue-900 mb-4">Control de Asistencia Biométrica / QR</h2>
+                
+                <div class="bg-gray-50 p-4 rounded-lg border border-dashed border-gray-300 text-center mb-4">
+                    <p class="text-xs text-gray-500 mb-2">Escanea el código QR del cliente desde tu móvil para registrar ingreso</p>
+                    <div id="reader" class="w-full max-w-xs mx-auto rounded overflow-hidden"></div>
+                    <button onclick="encenderCamara()" class="mt-2 bg-purple-600 hover:bg-purple-700 text-white px-4 py-2 rounded text-xs font-semibold">
+                        📸 Activar Cámara Trasera
+                    </button>
+                </div>
+
+                <h3 class="text-sm font-bold text-gray-700 mb-2">Registro de Asistencia del Día</h3>
+                <div class="max-h-48 overflow-y-auto border rounded bg-gray-50">
+                    <ul id="listaAsistencia" class="divide-y divide-gray-200 text-xs">
+                        </ul>
+                </div>
+            </div>
+
+            <button onclick="modalAsistenciaManual()" class="mt-4 w-full bg-gray-600 hover:bg-gray-700 text-white py-2 rounded text-sm font-semibold">
+                ✍️ Registro Manual / Editar Asistencia
+            </button>
+        </section>
+
+    </div>
+
+    <script>
+        // --- BASE DE DATOS LOCAL (SIMULADA) ---
+        let clientes = JSON.parse(localStorage.getItem('fin_clientes')) || [
+            { id: "1020", nombre: "Carlos Mendoza", producto: "Crédito MYPE", seguidores: 3 },
+            { id: "2040", nombre: "Ana María Soto", producto: "Cuenta Plazo Fijo", seguidores: 1 }
+        ];
+
+        let asistencias = JSON.parse(localStorage.getItem('fin_asistencias')) || [
+            { id: "1020", nombre: "Carlos Mendoza", fecha: "2026-06-11", hora: "09:15 AM" }
+        ];
+
+        // --- INICIALIZADORES ---
+        document.addEventListener("DOMContentLoaded", () => {
+            renderClientes();
+            renderAsistencias();
+        });
+
+        function guardarLocalStorage() {
+            localStorage.setItem('fin_clientes', JSON.stringify(clientes));
+            localStorage.setItem('fin_asistencias', JSON.stringify(asistencias));
+        }
+
+        // --- CRUD CLIENTES ---
+        function renderClientes() {
+            const tabla = document.getElementById('tablaClientes');
+            tabla.innerHTML = clientes.map((c, index) => `
+                <tr class="hover:bg-gray-50 border-b">
+                    <td class="p-2 font-semibold text-gray-700">${c.id} - ${c.nombre}</td>
+                    <td class="p-2"><span class="bg-blue-100 text-blue-800 text-xs px-2 py-1 rounded">${c.producto}</span></td>
+                    <td class="p-2 text-center text-gray-600 font-bold">${c.seguidores}</td>
+                    <td class="p-2 text-center space-x-1">
+                        <button onclick="modalCliente(${index})" class="text-blue-600 hover:text-blue-900 font-medium text-xs">Editar</button>
+                        <button onclick="eliminarCliente(${index})" class="text-red-500 hover:text-red-700 font-medium text-xs">Eliminar</button>
+                    </td>
+                </tr>
+            `).join('');
+        }
+
+        async function modalCliente(index = null) {
+            const esEdicion = index !== null;
+            const datos = esEdicion ? clientes[index] : { id: '', nombre: '', producto: '', seguidores: 0 };
+
+            const { value: formValues } = await Swal.fire({
+                title: esEdicion ? 'Editar Cliente / Producto' : 'Registrar Nuevo Cliente',
+                html: `
+                    <input id="swal-id" class="swal2-input !text-sm" placeholder="Documento ID / DNI" value="${datos.id}" ${esEdicion ? 'disabled' : ''}>
+                    <input id="swal-nombre" class="swal2-input !text-sm" placeholder="Nombre completo" value="${datos.nombre}">
+                    <input id="swal-producto" class="swal2-input !text-sm" placeholder="Producto Financiero (Ej: Crédito)" value="${datos.producto}">
+                    <input id="swal-seguidores" type="number" class="swal2-input !text-sm" placeholder="Número de seguidores/avales" value="${datos.seguidores}">
+                `,
+                focusConfirm: false,
+                showCancelButton: true,
+                confirmButtonText: 'Guardar',
+                cancelButtonText: 'Cancelar',
+                preConfirm: () => {
+                    const id = document.getElementById('swal-id').value.trim();
+                    const nombre = document.getElementById('swal-nombre').value.trim();
+                    const producto = document.getElementById('swal-producto').value.trim();
+                    const seguidores = parseInt(document.getElementById('swal-seguidores').value) || 0;
+
+                    if (!id || !nombre || !producto) {
+                        Swal.showValidationMessage('Por favor completa todos los campos esenciales');
+                        return false;
+                    }
+                    return { id, nombre, producto, seguidores };
+                }
+            });
+
+            if (formValues) {
+                if (esEdicion) {
+                    clientes[index] = { ...clientes[index], ...formValues };
+                } else {
+                    if (clientes.some(c => c.id === formValues.id)) {
+                        Swal.fire('Error', 'El ID de cliente ya se encuentra registrado', 'error');
+                        return;
+                    }
+                    clientes.push(formValues);
+                }
+                guardarLocalStorage();
+                renderClientes();
+                Swal.fire('Éxito', 'Registro procesado correctamente', 'success');
+            }
+        }
+
+        function eliminarCliente(index) {
+            Swal.fire({
+                title: '¿Estás seguro?',
+                text: `Se eliminará el registro de ${clientes[index].nombre}`,
+                icon: 'warning',
+                showCancelButton: true,
+                confirmButtonColor: '#d33',
+                cancelButtonColor: '#3085d6',
+                confirmButtonText: 'Sí, eliminar',
+                cancelButtonText: 'Cancelar'
+            }).then((result) => {
+                if (result.isConfirmed) {
+                    clientes.splice(index, 1);
+                    guardarLocalStorage();
+                    renderClientes();
+                    Swal.fire('Eliminado', 'El cliente ha sido borrado.', 'success');
+                }
+            });
+        }
+
+        // --- ASISTENCIAS Y LECTOR QR ---
+        function renderAsistencias() {
+            const lista = document.getElementById('listaAsistencia');
+            if(asistencias.length === 0) {
+                lista.innerHTML = `<li class="p-3 text-center text-gray-400">No hay asistencias registradas hoy.</li>`;
+                return;
+            }
+            lista.innerHTML = asistencias.map((a, index) => `
+                <li class="p-2 flex justify-between items-center hover:bg-gray-100">
+                    <div>
+                        <span class="font-bold text-blue-900">[${a.id}]</span> ${a.nombre}
+                        <p class="text-[10px] text-gray-500">${a.fecha} - ${a.hora}</p>
+                    </div>
+                    <button onclick="eliminarAsistencia(${index})" class="text-red-400 hover:text-red-600 font-bold px-2">×</button>
+                </li>
+            `).join('');
+        }
+
+        function procesarIngresoPorID(id) {
+            const cliente = clientes.find(c => c.id === id.trim());
+            const nombre = cliente ? cliente.nombre : "Cliente No Registrado (Invitado)";
+            
+            const ahora = new Date();
+            const nuevaAsistencia = {
+                id: id,
+                nombre: nombre,
+                fecha: ahora.toISOString().split('T')[0],
+                hora: ahora.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+            };
+
+            asistencias.unshift(nuevaAsistencia); // Agrega al inicio
+            guardarLocalStorage();
+            renderAsistencias();
+
+            Swal.fire({
+                title: '¡Ingreso Registrado!',
+                text: `${nombre} - ID: ${id}`,
+                icon: cliente ? 'success' : 'warning',
+                timer: 2500
+            });
+        }
+
+        function encenderCamara() {
+            const html5QrCode = new Html5Qrcode("reader");
+            const config = { fps: 10, qrbox: { width: 200, height: 200 } };
+
+            // Inicia usando la cámara trasera ('environment')
+            html5QrCode.start(
+                { facingMode: "environment" }, 
+                config,
+                (decodedText) => {
+                    // Si lee el QR con éxito, detiene la cámara y procesa el ID grabado en el QR
+                    html5QrCode.stop().then(() => {
+                        procesarIngresoPorID(decodedText);
+                    });
+                },
+                (errorMessage) => {
+                    // Error de escaneo continuo silencioso
+                }
+            ).catch(err => {
+                Swal.fire('Error de Cámara', 'No se pudo acceder a la cámara trasera del dispositivo móvil.', 'error');
+            });
+        }
+
+        async function modalAsistenciaManual() {
+            const { value: formValues } = await Swal.fire({
+                title: 'Asistencia Manual',
+                html: `
+                    <input id="asist-id" class="swal2-input !text-sm" placeholder="Ingrese ID del Cliente">
+                `,
+                showCancelButton: true,
+                confirmButtonText: 'Registrar Entrada',
+                preConfirm: () => {
+                    const id = document.getElementById('asist-id').value.trim();
+                    if (!id) { Swal.showValidationMessage('El ID es requerido'); return false; }
+                    return id;
+                }
+            });
+
+            if (formValues) {
+                procesarIngresoPorID(formValues);
+            }
+        }
+
+        function eliminarAsistencia(index) {
+            asistencias.splice(index, 1);
+            guardarLocalStorage();
+            renderAsistencias();
+        }
+
+        // --- EXPORTAR RESPALDO BACKUP (.JS) ---
+        function exportarBackup() {
+            const dataBackup = `/** BACKUP FINANCIERA CORE - ${new Date().toLocaleDateString()} **/ \n` +
+                               `const BACKUP_CLIENTES = ${JSON.stringify(clientes, null, 4)};\n\n` +
+                               `const BACKUP_ASISTENCIAS = ${JSON.stringify(asistencias, null, 4)};`;
+            
+            const blob = new Blob([dataBackup], { type: 'text/javascript' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `backup_financiera_${new Date().toISOString().split('T')[0]}.js`;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+        }
+    </script>
+</body>
+</html>
